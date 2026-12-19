@@ -1,3 +1,4 @@
+import { supabase } from '@/lib/supabase'
 import { useState, type FormEvent } from 'react'
 import { Box, Button, Field, Heading, IconButton, Input, Stack, Text } from '@chakra-ui/react'
 import { LuEye, LuEyeOff } from 'react-icons/lu'
@@ -21,14 +22,32 @@ export default function LoginForm() {
         setValues((prev) => ({ ...prev, [name]: value }))
     }
 
-    const handleSubmit = (e: FormEvent) => {
-        e.preventDefault()
-        if (!values.email.trim() || !values.password) {
-            setError('Please enter your email and password.')
-            return
-        }
-        navigate('/dashboard')
+    const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+
+    if (!values.email.trim() || !values.password) {
+        setError('Please enter your email and password.')
+        return
     }
+
+    setSaving(true)
+
+    const { error } = await supabase.auth.signInWithPassword({
+        email: values.email.trim(),
+        password: values.password,
+    })
+
+    setSaving(false)
+
+    if (error) {
+        setError(error.message)
+        return
+    }
+
+    navigate('/dashboard')
+}
+    const [saving, setSaving] = useState(false)
 
     return (
         <Box as='form' onSubmit={handleSubmit} w='100%' maxW='26rem' bg='bg.panel' borderWidth='1px' borderRadius='sm' p={{ base: '1.25rem', md: '2rem' }} boxShadow='sm'>
@@ -60,7 +79,15 @@ export default function LoginForm() {
 
                 {error && <Text fontSize='0.8125rem' color='fg.error'>{error}</Text>}
 
-                <Button type='submit' w='100%' h='2.75rem' fontSize='0.9375rem' fontWeight='500'>
+                <Button
+                    type='submit'
+                    w='100%'
+                    h='2.75rem'
+                    fontSize='0.9375rem'
+                    fontWeight='500'
+                    loading={saving}
+                    disabled={saving}
+                >
                     Sign in
                 </Button>
             </Stack>

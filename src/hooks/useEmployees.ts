@@ -1,50 +1,131 @@
-import { useEffect, useState } from 'react'
-import { EMPLOYEE_TABLE, type Employee, type EmployeeFormValues } from '@/types/employee'
-import { notifyTransaction } from '@/utils/notify'
-import { supabaseRest } from '@/utils/supabaseRest'
 
-const sortByFirstName = (list: Employee[]) => [...list].sort((a, b) => a.f_name.localeCompare(b.f_name))
+import { useCallback, useEffect, useState } from 'react'
+import { supabase } from '@/lib/supabase'
+import type { Employee, EmployeeFormValues } from '@/types/employee'
+import { notifyTransaction } from '@/utils/notify'
+
+const sortByFirstName = (list: Employee[]) =>
+    [...list].sort((a, b) => a.f_name.localeCompare(b.f_name))
+
+type FunctionResponse<T> = {
+    data?: T
+    error?: string
+    success?: boolean
+    migrated?: number
+}
 
 export function useEmployees() {
     const [employees, setEmployees] = useState<Employee[]>([])
     const [loading, setLoading] = useState(true)
 
-    useEffect(() => {
-        let active = true
-        supabaseRest<Employee[]>(`${EMPLOYEE_TABLE}?select=*&order=f_name.asc`).then(({ ok, data }) => {
-            if (!active) return
-            if (ok && Array.isArray(data)) setEmployees(sortByFirstName(data))
+    const loadEmployees = useCallback(async () => {
+        setLoading(true)
+
+        const { data, error } =
+            await supabase.functions.invoke<FunctionResponse<Employee[]>>(
+                'employee-privacy',
+                { body: { action: 'list' } }
+            )
+
+        if (error || data?.error || !Array.isArray(data?.data)) {
+            console.error('Failed to load employees:', error ?? data?.error)
             setLoading(false)
-        })
-        return () => { active = false }
+            return
+        }
+
+        setEmployees(sortByFirstName(data.data))
+        setLoading(false)
     }, [])
 
+    useEffect(() => {
+        void loadEmployees()
+    }, [loadEmployees])
+
+    // Migrate existing phone numbers to encrypted values.
+    const migratePhones = async () => {
+        const { data, error } =
+            await supabase.functions.invoke<FunctionResponse<never>>(
+                'employee-privacy',
+                { body: { action: 'migrate' } }
+            )
+
+        if (error || data?.error || typeof data?.migrated !== 'number') {
+            console.error('Phone migration failed:', error ?? data)
+            window.alert('Phone migration failed. Check the browser console.')
+            return
+        }
+
+        window.alert(
+            `Phone migration completed! ${data.migrated} phone number(s) encrypted.`
+        )
+
+        await loadEmployees()
+    }
+
     const addEmployee = async (values: EmployeeFormValues) => {
-        const { ok, data } = await supabaseRest<Employee[]>(EMPLOYEE_TABLE, {
-            method: 'POST',
-            headers: { Prefer: 'return=representation' },
-            body: JSON.stringify(values),
-        })
-        const next: Employee = data?.[0] ?? { id: crypto.randomUUID(), ...values }
-        setEmployees((prev) => sortByFirstName([...prev, next]))
+        const { data, error } =
+            await supabase.functions.invoke<FunctionResponse<Employee>>(
+                'employee-privacy',
+                { body: { action: 'add', values } }
+            )
+
+        const ok = !error && !!data?.data
+
+        if (ok) {
+            setEmployees((prev) => sortByFirstName([...prev, data.data!]))
+        } else {
+            console.error('Add employee failed:', error ?? data?.error)
+        }
+
         notifyTransaction(ok, 'Employee added', 'Failed to add employee')
     }
 
     const updateEmployee = async (id: string, values: EmployeeFormValues) => {
-        const { ok } = await supabaseRest<Employee[]>(`${EMPLOYEE_TABLE}?id=eq.${encodeURIComponent(id)}`, {
-            method: 'PATCH',
-            headers: { Prefer: 'return=representation' },
-            body: JSON.stringify(values),
-        })
-        setEmployees((prev) => sortByFirstName(prev.map((emp) => (emp.id === id ? { ...emp, ...values } : emp))))
+        const { data, error } =
+            await supabase.functions.invoke<FunctionResponse<Employee>>(
+                'employee-privacy',
+                { body: { action: 'update', id, values } }
+            )
+
+        const ok = !error && !!data?.data
+
+        if (ok) {
+            setEmployees((prev) =>
+                sortByFirstName(
+                    prev.map((emp) => emp.id === id ? data.data! : emp)
+                )
+            )
+        } else {
+            console.error('Update employee failed:', error ?? data?.error)
+        }
+
         notifyTransaction(ok, 'Employee updated', 'Failed to update employee')
     }
 
     const deleteEmployee = async (id: string) => {
-        const { ok } = await supabaseRest<null>(`${EMPLOYEE_TABLE}?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' })
-        setEmployees((prev) => prev.filter((emp) => emp.id !== id))
+        const { data, error } =
+            await supabase.functions.invoke<FunctionResponse<never>>(
+                'employee-privacy',
+                { body: { action: 'delete', id } }
+            )
+
+        const ok = !error && data?.success === true
+
+        if (ok) {
+            setEmployees((prev) => prev.filter((emp) => emp.id !== id))
+        } else {
+            console.error('Delete employee failed:', error ?? data?.error)
+        }
+
         notifyTransaction(ok, 'Employee deleted', 'Failed to delete employee')
     }
 
-    return { employees, loading, addEmployee, updateEmployee, deleteEmployee }
+    return {
+        employees,
+        loading,
+        addEmployee,
+        updateEmployee,
+        deleteEmployee,
+        migratePhones,
+    }
 }

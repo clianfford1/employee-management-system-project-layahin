@@ -18,7 +18,11 @@ export async function supabaseRest<T>(path: string, init?: RequestInit): Promise
                 ...(init?.headers ?? {}),
             },
         })
-        if (!res.ok) return { ok: false, data: null }
+        if (!res.ok) {
+                const errorText = await res.text()
+                console.error("Supabase Error:", res.status, errorText)
+                return { ok: false, data: null }
+            }
         if (res.status === 204) return { ok: true, data: null }
         return { ok: true, data: (await res.json()) as T }
     } catch {
